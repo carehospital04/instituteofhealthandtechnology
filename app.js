@@ -78,7 +78,13 @@ dlg.addEventListener('click', e => { if (e.target === dlg || 'close' in e.target
 async function act(fn) {
   const b = pressed?.isConnected && pressed.matches('button') ? pressed : null;
   if (b) { b.disabled = true; b.classList.add('busy'); }
-  try { await fn(); await render(); } catch (e) { alert(errText(e)); } finally { if (b) { b.disabled = false; b.classList.remove('busy'); } }
+  // A removed or approved record slides out before the list redraws, instead of vanishing.
+  const row = b?.matches('[data-del],[data-deluser],[data-delcourse],[data-approve]') ? b.closest('tr, .notice, .it') : null;
+  try {
+    await fn();
+    if (row) await row.animate([{ opacity: 1 }, { opacity: 0, transform: calm.matches ? 'none' : 'translateX(12px)' }], { duration: 200, easing: EASE, fill: 'forwards' }).finished;
+    await render();
+  } catch (e) { alert(errText(e)); } finally { if (b) { b.disabled = false; b.classList.remove('busy'); } }
 }
 
 // ---------- data ----------
@@ -171,7 +177,7 @@ function authForm(role, register, msg = '') {
     ${role === 'admin' ? '' : `<p>${register ? 'Already registered? <a href="#" id="sw">Log in</a>' : `New ${label.toLowerCase()}? <a href="#" id="sw">Register online</a>`}</p>`}
     ${role === 'teacher' && register ? '<p class="empty">The admin must approve your account before you can log in.</p>' : ''}</div>`;
   const f = document.getElementById('f');
-  const err = m => (document.getElementById('err').textContent = m);
+  const err = m => say('err', m);
   document.getElementById('sw')?.addEventListener('click', e => { e.preventDefault(); authForm(role, !register); });
   document.getElementById('forgot')?.addEventListener('click', async e => {
     e.preventDefault();
@@ -227,7 +233,7 @@ function student(me, d) {
     if (!t) return;
     const { act: a, sec } = t.dataset;
     if (sec) { tab = 0; go('s=' + sec); }
-    if (t.dataset.tab) { tab = +t.dataset.tab; render(); }
+    if (t.dataset.tab) { tab = +t.dataset.tab; render().then(swap); }
     if (a === 'home') go('');
     if (a === 'out') { go(''); fb.signOut(auth); }
     if (a === 'profile') modal('Profile Information', `<table>${[['', me.code, me.name], ['fa-id-card', 'NIC', me.nic], ['fa-user', 'Registered', me.registered], ['fa-location-dot', 'Address', me.address], ['fa-phone', 'Contact', me.phone], ['fa-envelope', 'Email', me.email], ['fa-building-columns', 'School / Workplace', me.school]].map(([i, k, v]) => `<tr><td>${i ? `<i class="fa-solid ${i}"></i> ` : ''}${esc(k)}</td><td>${esc(v) || '-'}</td></tr>`).join('')}</table><p class="empty">Please contact the front office if your profile information is not correct.</p>`);
@@ -318,7 +324,7 @@ function teacher(me, d) {
     const { act: a, sec, open } = t.dataset;
     if (open) go('c=' + open);
     if (sec) { tab = 0; go(`c=${c.id}&s=${sec}`); }
-    if (t.dataset.tab) { tab = +t.dataset.tab; render(); }
+    if (t.dataset.tab) { tab = +t.dataset.tab; render().then(swap); }
     if (a === 'dash') go('');
     if (a === 'home') go('c=' + c.id);
     if (a === 'newcourse') { go(''); setTimeout(() => document.getElementById('newcourse')?.scrollIntoView(), 500); }
@@ -377,7 +383,7 @@ async function admin() {
     e.preventDefault();
     const f = e.target, v = formData(f);
     if (f.id === 'tf') {
-      const msg = m => (document.getElementById('terr').textContent = m);
+      const msg = m => say('terr', m);
       (async () => {
         // A second app instance creates the account without signing the admin out.
         const tmp = fb.initializeApp(CONFIG, 'add-teacher-' + Date.now());
@@ -435,19 +441,24 @@ async function render() {
 }
 // Navigating (not a data refresh) fades the new page in; dashboard tiles follow with a short stagger.
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
-function enter() {
-  const from = calm.matches ? { opacity: 0 } : { opacity: 0, transform: 'translateY(6px)' }, to = { opacity: 1, transform: 'none' };
-  const opt = { duration: 200, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' };
-  app.animate([from, to], opt);
-  app.querySelectorAll('.tile').forEach((t, i) => t.animate([from, to], { ...opt, delay: i * 30, fill: 'backwards' }));
+const EASE = 'cubic-bezier(0.23, 1, 0.32, 1)';
+// Fades elements in with a short rise (fade only under reduced motion); stagger in ms between them.
+function show(els, stagger = 0) {
+  const from = calm.matches ? { opacity: 0 } : { opacity: 0, transform: 'translateY(6px)' };
+  [...els].forEach((el, i) => el.animate([from, { opacity: 1, transform: 'none' }], { duration: 200, easing: EASE, delay: i * stagger, fill: 'backwards' }));
 }
+function enter() { show([app]); show(app.querySelectorAll('.tile, .cards > .box'), 30); }
+// Switching a sub-tab redraws only what is under the tab bar, so only that part fades in.
+const swap = () => show(app.querySelectorAll('.tabs ~ *'));
+// Sets a form message and fades it in, so a new error or notice is noticed.
+function say(id, m) { const el = document.getElementById(id); el.textContent = m; if (m) show([el]); }
 // Every press squeezes and darkens briefly, so even a quick tap visibly registers (:active alone is too short to see).
 let pressed = null;
 document.addEventListener('pointerdown', e => {
   pressed = e.target.closest('button, .btn, .lmsbar a, summary');
   if (!pressed || pressed.disabled) return;
   const from = calm.matches ? { filter: 'brightness(0.85)' } : { transform: 'scale(0.95)', filter: 'brightness(0.85)' };
-  pressed.animate([from, { transform: 'none', filter: 'none' }], { duration: 250, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+  pressed.animate([from, { transform: 'none', filter: 'none' }], { duration: 250, easing: EASE });
 });
 addEventListener('hashchange', () => render().then(enter));
 fb.onAuthStateChanged(auth, () => { if (!registering) render().then(enter); });
