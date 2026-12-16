@@ -21,6 +21,6 @@ Pages use ES modules, so open them through a web server, not by double-clicking 
 npx serve .
 ```
 
-Deploy rules: `npx firebase-tools deploy --only firestore`. Live site: https://iht-lms-2026.web.app — deploy with `npx firebase-tools deploy --only hosting` (or any static host; add its domain under Firebase Auth → Settings → Authorized domains).
+Deploy rules: `npx firebase-tools deploy --only firestore`. Live sites: https://iht-lms-2026.web.app and https://iht-lms.netlify.app (Netlify settings in `netlify.toml`) — deploy with `npx firebase-tools deploy --only hosting` (or any static host; add its domain under Firebase Auth → Settings → Authorized domains).
 
 Test (runs against the live project, cleans up after itself): `ADMIN_EMAIL=... ADMIN_PASS=... node tests/e2e.js`

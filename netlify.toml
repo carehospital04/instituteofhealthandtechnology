@@ -1,0 +1,4 @@
+# Static site: assets/firebase.js is prebuilt and committed, so Netlify runs no build.
+[build]
+  publish = "."
+  command = ""
