@@ -7,35 +7,59 @@ service cloud.firestore {
     // The institute admin account (admin.html) adds, approves and removes teachers, and is also a teacher.
     function isAdmin() { return signedIn() && request.auth.uid == 'rM2CaiaEcURs8o9Jn6FBzXyRdr92'; }
     function isTeacher() { return isAdmin() || (signedIn() && hasDoc() && me().role == 'teacher'); }
-    function enrolled(cid) { return signedIn() && hasDoc() && cid in me().courseIds; }
+    // A teacher manages only the courses they teach; the admin manages every course.
+    function owns(cid) { return isAdmin() || (isTeacher() && get(/databases/$(database)/documents/courses/$(cid)).data.teacherId == request.auth.uid); }
+    function enrolled(cid) { return signedIn() && hasDoc() && me().role == 'student' && cid in me().courseIds; }
+    // Firestore's own random IDs. Chosen IDs could carry HTML into the pages.
+    function autoId(id) { return id.matches('^[A-Za-z0-9]{20}$'); }
 
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isTeacher());
       allow create: if signedIn() && (
         (request.auth.uid == uid && request.resource.data.role in ['student', 'pendingTeacher'] && request.resource.data.courseIds == [])
         || (request.resource.data.role == 'teacher' && isAdmin()));
-      // Users edit their own profile (students also enrol here) but can never change role or ID.
+      // Users edit their own profile and ask to join courses ('requested'), but never change
+      // their role, ID or courses. A removed account can change nothing.
       allow update: if signedIn() && request.auth.uid == uid
+        && resource.data.role != 'removed'
         && request.resource.data.role == resource.data.role
-        && request.resource.data.get('code', '') == resource.data.get('code', '');
+        && request.resource.data.get('code', '') == resource.data.get('code', '')
+        && request.resource.data.get('courseIds', []) == resource.data.get('courseIds', [])
+        && request.resource.data.get('enrolled', {}) == resource.data.get('enrolled', {});
+      // A teacher enrols a student in one of their own courses: the course is added at the end of the list.
+      allow update: if isTeacher() && resource.data.role == 'student'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['courseIds', 'requested', 'enrolled'])
+        && (request.resource.data.courseIds == resource.data.courseIds
+          || (request.resource.data.courseIds.size() == resource.data.courseIds.size() + 1
+            && request.resource.data.courseIds.hasAll(resource.data.courseIds)
+            && !(request.resource.data.courseIds[request.resource.data.courseIds.size() - 1] in resource.data.courseIds)
+            && owns(request.resource.data.courseIds[request.resource.data.courseIds.size() - 1])));
       // The admin approves a self-registered teacher; nothing else in the profile changes.
       allow update: if isAdmin() && resource.data.role == 'pendingTeacher'
         && request.resource.data.role == 'teacher'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']);
+      // The admin removes an account by marking it, so its owner cannot create the profile again.
+      allow update: if isAdmin() && uid != request.auth.uid
+        && request.resource.data.role == 'removed'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']);
       allow delete: if isAdmin();
     }
 
     match /courses/{cid} {
       allow read: if true; // course list is public on the home page
-      allow write: if isTeacher();
+      allow create: if isTeacher() && autoId(cid) && (isAdmin() || request.resource.data.teacherId == request.auth.uid);
+      // Only the admin moves a course to another teacher.
+      allow update: if isAdmin() || (owns(cid) && request.resource.data.teacherId == resource.data.teacherId);
+      allow delete: if owns(cid);
 
       match /items/{id} {
         // Students see items for everyone ('') or for themselves, only in courses they joined.
-        allow read: if isTeacher()
+        allow read: if owns(cid)
           || (enrolled(cid) && (resource.data.student == '' || resource.data.student == request.auth.uid));
-        allow write: if isTeacher();
+        allow create: if owns(cid) && autoId(id);
+        allow update, delete: if owns(cid);
         // Students may only send their own inquiry.
-        allow create: if enrolled(cid)
+        allow create: if enrolled(cid) && autoId(id)
           && request.resource.data.sec == 'inquiries'
           && request.resource.data.student == request.auth.uid
           && request.resource.data.reply == ''
