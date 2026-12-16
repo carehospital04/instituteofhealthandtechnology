@@ -5,7 +5,7 @@ service cloud.firestore {
     function hasDoc() { return exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
     function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
     // The institute admin account (admin.html) adds, approves and removes teachers, and is also a teacher.
-    function isAdmin() { return signedIn() && request.auth.uid == 'BsaZ8KOubaMlcVm7EAGkS7Z7oIJ2'; }
+    function isAdmin() { return signedIn() && request.auth.uid == 'rM2CaiaEcURs8o9Jn6FBzXyRdr92'; }
     function isTeacher() { return isAdmin() || (signedIn() && hasDoc() && me().role == 'teacher'); }
     function enrolled(cid) { return signedIn() && hasDoc() && cid in me().courseIds; }
 
