@@ -65,7 +65,6 @@ const dlg = document.getElementById('dlg');
 const page = document.body.dataset.page;
 let tab = 0; // active sub-tab on a section page
 let registering = false; // auth state fires before the new profile is written
-let flash = ''; // message to show on the next login form
 
 function modal(title, body) {
   dlg.innerHTML = `<header><h3>${title}</h3><button class="x" aria-label="Close" data-close>×</button></header><div class="db">${body}</div>`;
@@ -125,7 +124,7 @@ function strip(code, name, meta, btn) {
   return `<div class="strip"><div class="avatar"><i class="fa-solid fa-user"></i></div>
     <div><h1><b>${esc(code)}</b> ${esc(name)}</h1><div class="meta">${meta}</div></div>${btn}</div>`;
 }
-const tiles = () => `<div class="tiles">${SECTIONS.map(s => `<button class="tile" style="background:${s.color}" data-sec="${s.k}"><span>${s.label}</span><i class="fa-solid ${s.icon}"></i></button>`).join('')}</div>`;
+const tiles = () => `<div class="tiles">${SECTIONS.map(s => `<button class="tile" style="--c:${s.color}" data-sec="${s.k}"><span>${s.label}</span><i class="fa-solid ${s.icon}"></i></button>`).join('')}</div>`;
 const sechead = (s, extra = '') => `<div class="sechead"><h2>${head(s.head)}</h2><div>${extra} <button class="btn sm" data-act="home"><i class="fa-solid fa-xmark"></i> close</button></div></div>`;
 const tabsBar = s => (s.tabs ? `<div class="tabs">${s.tabs.map((t, i) => `<button class="${i === tab ? 'on' : ''}" data-tab="${i}">${esc(t)}</button>`).join('')}</div>` : '');
 const courseBlock = (c, inner) => `<details class="course" open><summary>${esc(c.code)} | ${esc(c.title)}<small>Your batch number - ${esc(c.batch)}</small></summary><div class="cbody">${inner}</div></details>`;
@@ -408,16 +407,26 @@ function home(courses) {
     <div class="cards">${courses.map(c => `<div class="box"><b>${esc(c.title)}</b><p class="empty">Course code ${esc(c.code)}</p><a class="btn sm" href="student.html">Register online</a></div>`).join('') || '<p class="empty">Courses will be listed here soon.</p>'}</div>`;
 }
 
+// Sign-in is shared by every tab of the site, so signing out here would also sign out the tab
+// where this account is in use. Say which account is signed in and link to its own page instead.
+function otherAccount(me) {
+  const [href, where] = me.id === ADMIN_UID ? ['admin.html', 'Admin panel'] : me.role === 'student' ? ['student.html', 'Student LMS'] : ['teacher.html', 'Teacher LMS'];
+  const label = { student: 'Student', teacher: 'Teacher', admin: 'Admin' }[page];
+  app.innerHTML = `<div class="box auth"><h2 class="h2">${label} <em>Login</em></h2><br>
+    <p>You are signed in as <b>${esc(me.name || me.email)}</b>, ${me.removed ? 'which has no LMS profile. If it was removed, contact the institute.' : `which is not ${page === 'admin' ? 'an' : 'a'} ${label.toLowerCase()} account.`}</p><br>
+    <p>${me.removed ? '' : `<a class="btn" href="${href}">Open ${where}</a> `}<button class="btn light" id="out">Sign out to use another account</button></p></div>`;
+  document.getElementById('out').onclick = () => fb.signOut(auth);
+}
+
 async function render() {
   app.onclick = app.onsubmit = app.onchange = null;
   try {
     if (page === 'index') return home(await all(fb.collection(db, 'courses')));
     if (page === 'admin') {
       const u = auth.currentUser;
-      if (u && u.uid !== ADMIN_UID) { flash = 'This is not an admin account.'; return fb.signOut(auth); }
+      if (u && u.uid !== ADMIN_UID) return otherAccount(await getMe(u) || { name: u.email });
       if (u) return await admin();
-      authForm('admin', false, flash);
-      flash = '';
+      authForm('admin', false);
       return;
     }
     const me = await getMe(auth.currentUser);
@@ -427,10 +436,10 @@ async function render() {
       return;
     }
     if (!me || me.role !== page) {
-      if (me) { flash = `This is not a ${page} account.`; return fb.signOut(auth); } // e.g. a student on the teacher page; signOut redraws
-      if (auth.currentUser) { flash = 'This account was removed. Contact the institute.'; return fb.signOut(auth); }
-      authForm(page, false, flash);
-      flash = '';
+      if (me) return otherAccount(me); // e.g. a student on the teacher page
+      // No profile: removed by the admin, or another tab is still registering it. Don't sign that tab out.
+      if (auth.currentUser) return otherAccount({ email: auth.currentUser.email, removed: 1 });
+      authForm(page, false);
       return;
     }
     const d = await loadData(me);
