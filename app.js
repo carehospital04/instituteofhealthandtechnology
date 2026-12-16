@@ -78,7 +78,7 @@ async function act(fn) {
   const b = pressed?.isConnected && pressed.matches('button') ? pressed : null;
   if (b) { b.disabled = true; b.classList.add('busy'); }
   // A removed or approved record slides out before the list redraws, instead of vanishing.
-  const row = b?.matches('[data-del],[data-deluser],[data-delcourse],[data-approve]') ? b.closest('tr, .notice, .it') : null;
+  const row = b?.matches('[data-del],[data-deluser],[data-delcourse],[data-approve],[data-enrol],[data-unreq]') ? b.closest('tr, .notice, .it') : null;
   try {
     await fn();
     if (row) await row.animate([{ opacity: 1 }, { opacity: 0, transform: calm.matches ? 'none' : 'translateX(12px)' }], { duration: 200, easing: EASE, fill: 'forwards' }).finished;
@@ -141,7 +141,7 @@ function linkBtn(url, text = 'Open') {
 function itemsView(s, c, items, teacher, d) {
   if (s.tabs) items = items.filter(i => (+i.tab || 0) === tab);
   if (!items.length) return '<p class="empty">No records yet.</p>';
-  const del = i => (teacher ? `<button class="btn light sm" data-del="${i.id}">Delete</button>` : '');
+  const del = i => (teacher ? `<button class="btn light sm" data-del="${esc(i.id)}">Delete</button>` : '');
   const who = i => (i.student ? esc(d.students.find(x => x.id === i.student)?.name || 'Removed student') : 'All students');
   if (s.k === 'notice') {
     return items.map(i => `<div class="notice"><div><h4>${esc(i.title)}</h4><div class="pre">${esc(i.details)}</div></div><div>${linkBtn(i.link, 'View')} ${del(i)}</div></div>`).join('');
@@ -150,7 +150,7 @@ function itemsView(s, c, items, teacher, d) {
     const cols = Object.entries(s.fields).filter(([k]) => k !== 'link');
     return `<div style="overflow-x:auto"><table><tr>${teacher && s.perStudent ? '<th>Student</th>' : ''}${cols.map(([, l]) => `<th>${esc(l)}</th>`).join('')}${s.fields.link ? '<th></th>' : ''}${teacher ? '<th></th>' : ''}</tr>
       ${items.map(i => `<tr>${teacher && s.perStudent ? `<td>${who(i)}</td>` : ''}${cols.map(([k]) => `<td class="pre">${
-        teacher && k === 'reply' ? `<form data-reply="${i.id}" class="grid"><textarea name="reply" rows="2">${esc(i.reply)}</textarea><button class="btn sm blue">Save reply</button></form>` : esc(i[k]) || '-'
+        teacher && k === 'reply' ? `<form data-reply="${esc(i.id)}" class="grid"><textarea name="reply" rows="2">${esc(i.reply)}</textarea><button class="btn sm blue">Save reply</button></form>` : esc(i[k]) || '-'
       }</td>`).join('')}${s.fields.link ? `<td>${linkBtn(i.link)}</td>` : ''}${teacher ? `<td>${del(i)}</td>` : ''}</tr>`).join('')}</table></div>`;
   }
   const groups = {};
@@ -219,7 +219,7 @@ function student(me, d) {
   else {
     const contact = s.k === 'inquiries' ? '<div class="box"><b>Contact information</b><br>Email: <a href="mailto:instituteofhealthandtechnology@gmail.com">instituteofhealthandtechnology@gmail.com</a></div>' : '';
     body = sechead(s) + tabsBar(s) + contact + (mine.length ? mine.map(c => {
-      const extra = s.k === 'inquiries' ? `<div class="box"><form class="grid" data-ask="${c.id}"><label>Subject<input name="subject" required></label><label>Message<textarea name="message" rows="3" required></textarea></label><button class="btn">Send inquiry</button></form></div>` : '';
+      const extra = s.k === 'inquiries' ? `<div class="box"><form class="grid" data-ask="${esc(c.id)}"><label>Subject<input name="subject" required></label><label>Message<textarea name="message" rows="3" required></textarea></label><button class="btn">Send inquiry</button></form></div>` : '';
       return courseBlock(c, extra + itemsView(s, c, c.items[s.k] || [], false, d));
     }).join('') : '<p class="empty">You are not enrolled in a course yet. Click <b>Add Course</b>.</p>');
   }
@@ -256,16 +256,19 @@ function student(me, d) {
       };
     }
     if (a === 'courses') {
-      const others = d.courses.filter(c => !inCourse(c, me.id));
+      const asked = me.requested || [], others = d.courses.filter(c => !inCourse(c, me.id) && !asked.includes(c.id));
+      const pending = d.courses.filter(c => asked.includes(c.id) && !inCourse(c, me.id));
       modal('My <em style="font-style:normal;color:var(--red)">Courses</em>', `<table><tr><th>#</th><th>Enrolled</th><th>Course</th></tr>${mine.map((c, i) => `<tr><td>${i + 1}</td><td>${esc(me.enrolled?.[c.id])}</td><td>${esc(c.code)} | ${esc(c.title)}</td></tr>`).join('') || '<tr><td colspan="3">No courses yet.</td></tr>'}</table>
+        ${pending.length ? `<p class="empty">Waiting for the teacher to approve: ${pending.map(c => esc(c.title)).join(', ')}</p>` : ''}
         <h2 class="h2" style="margin:25px 0 15px">Enroll <em>New Course</em></h2>
-        ${others.length ? `<form id="enf" class="grid">${others.map(c => `<label class="radio"><input type="radio" name="c" value="${c.id}" required> ${esc(c.title)}</label>`).join('')}<button class="btn">Enroll</button></form>` : '<p class="empty">No other courses available.</p>'}`);
+        ${others.length ? `<form id="enf" class="grid">${others.map(c => `<label class="radio"><input type="radio" name="c" value="${esc(c.id)}" required> ${esc(c.title)}</label>`).join('')}<button class="btn">Request to join</button></form>
+        <p class="empty">The course teacher approves your request before the course opens.</p>` : '<p class="empty">No other courses available.</p>'}`);
       const f = document.getElementById('enf');
       if (f) f.onsubmit = ev => {
         ev.preventDefault();
         const cid = formData(f).c;
         act(async () => {
-          await fb.updateDoc(userRef(me.id), { courseIds: fb.arrayUnion(cid), ['enrolled.' + cid]: new Date().toLocaleString() });
+          await fb.updateDoc(userRef(me.id), { requested: fb.arrayUnion(cid) });
           dlg.close();
         });
       };
@@ -294,7 +297,7 @@ function teacher(me, d) {
   const c = mine.find(c => c.id === h.c), s = SEC[h.s];
   let body;
   if (!c) {
-    body = `<div class="sechead"><h2>My <em>Courses</em></h2></div><div class="cards">${mine.map(c => `<div class="box"><b>${esc(c.code)} | ${esc(c.title)}</b><p class="empty">Batch ${esc(c.batch)} · ${c.students.length} student(s)</p><button class="btn blue sm" data-open="${c.id}">Manage course</button></div>`).join('') || '<p class="empty">No courses yet. Create your first course below.</p>'}</div>
+    body = `<div class="sechead"><h2>My <em>Courses</em></h2></div><div class="cards">${mine.map(c => `<div class="box"><b>${esc(c.code)} | ${esc(c.title)}</b><p class="empty">Batch ${esc(c.batch)} · ${c.students.length} student(s)</p><button class="btn blue sm" data-open="${esc(c.id)}">Manage course</button></div>`).join('') || '<p class="empty">No courses yet. Create your first course below.</p>'}</div>
       <div class="box" id="newcourse"><h3>Create course</h3><form class="grid" id="cf">
         <label>Course code<input name="code" required placeholder="00001"></label>
         <label>Course title<input name="title" required></label>
@@ -303,14 +306,16 @@ function teacher(me, d) {
 `;
   } else if (!s) {
     const studs = c.students.map(x => ({ ...d.students.find(s => s.id === x.id), at: x.at }));
-    body = courseBlock(c, `${tiles()}<h3>Enrolled students (${studs.length})</h3><div style="overflow-x:auto"><table><tr><th>ID</th><th>Name</th><th>NIC</th><th>Phone</th><th>Email</th><th>Enrolled</th></tr>${studs.map(x => `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${esc(x.nic)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td><td>${esc(x.at)}</td></tr>`).join('') || '<tr><td colspan="6">No students yet.</td></tr>'}</table></div>
+    const reqs = d.students.filter(x => (x.requested || []).includes(c.id) && !(x.courseIds || []).includes(c.id));
+    const reqTable = reqs.length ? `<h3>Enrollment requests (${reqs.length})</h3><div style="overflow-x:auto"><table><tr><th>ID</th><th>Name</th><th>NIC</th><th>Phone</th><th>Email</th><th></th></tr>${reqs.map(x => `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${esc(x.nic)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td><td><button class="btn blue sm" data-enrol="${esc(x.id)}">Approve</button> <button class="btn light sm" data-unreq="${esc(x.id)}">Reject</button></td></tr>`).join('')}</table></div>` : '';
+    body = courseBlock(c, `${tiles()}${reqTable}<h3>Enrolled students (${studs.length})</h3><div style="overflow-x:auto"><table><tr><th>ID</th><th>Name</th><th>NIC</th><th>Phone</th><th>Email</th><th>Enrolled</th></tr>${studs.map(x => `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${esc(x.nic)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td><td>${esc(x.at)}</td></tr>`).join('') || '<tr><td colspan="6">No students yet.</td></tr>'}</table></div>
       <p><button class="btn light sm" data-act="delcourse">Delete course</button></p>`);
   } else {
     const opts = c.students.map(x => d.students.find(s => s.id === x.id)).filter(Boolean);
     const fields = Object.entries(s.fields).filter(([k]) => s.k !== 'inquiries' || k !== 'reply');
     body = sechead(s) + tabsBar(s) + courseBlock(c, itemsView(s, c, c.items[s.k] || [], true, d)
       + (s.k === 'inquiries' ? '' : `<div class="box"><h3>Add to ${esc(s.label)}${s.tabs ? ' — ' + esc(s.tabs[tab]) : ''}</h3><form class="grid" id="af">
-        ${s.perStudent ? `<label>Student<select name="student"><option value="">All students</option>${opts.map(x => `<option value="${x.id}">${esc(x.code)} ${esc(x.name)}</option>`).join('')}</select></label>` : ''}
+        ${s.perStudent ? `<label>Student<select name="student"><option value="">All students</option>${opts.map(x => `<option value="${esc(x.id)}">${esc(x.code)} ${esc(x.name)}</option>`).join('')}</select></label>` : ''}
         ${fields.map(([k, l]) => `<label>${esc(l)}${LONG.includes(k) ? `<textarea name="${k}" rows="3"></textarea>` : `<input name="${k}"${k === 'link' ? ' type="url" placeholder="https://"' : ''}${k === 'title' || k === 'subject' ? ' required' : ''}>`}</label>`).join('')}
         <button class="btn">Add</button></form></div>`));
   }
@@ -318,7 +323,7 @@ function teacher(me, d) {
     + strip('Teacher', me.name, `<span><i class="fa-solid fa-envelope"></i> ${esc(me.email)}</span>`, '<button class="btn" data-act="newcourse"><i class="fa-solid fa-graduation-cap"></i> Add Course</button>') + body;
 
   app.onclick = e => {
-    const t = e.target.closest('[data-act],[data-sec],[data-tab],[data-open],[data-del]');
+    const t = e.target.closest('[data-act],[data-sec],[data-tab],[data-open],[data-del],[data-enrol],[data-unreq]');
     if (!t) return;
     const { act: a, sec, open } = t.dataset;
     if (open) go('c=' + open);
@@ -329,6 +334,11 @@ function teacher(me, d) {
     if (a === 'newcourse') { go(''); setTimeout(() => document.getElementById('newcourse')?.scrollIntoView(), 500); }
     if (a === 'out') { go(''); fb.signOut(auth); }
     if (a === 'delcourse' && confirm(`Delete "${c.title}" and everything in it?`)) act(async () => { await deleteCourse(c.id); go(''); });
+    const st = d.students.find(x => x.id === (t.dataset.enrol || t.dataset.unreq));
+    const requested = st && (st.requested || []).filter(x => x !== c.id);
+    // Appends the course: the rules let a teacher add only their own course, at the end of the list.
+    if (t.dataset.enrol) act(() => fb.updateDoc(userRef(st.id), { courseIds: [...(st.courseIds || []), c.id], requested, ['enrolled.' + c.id]: new Date().toLocaleString() }));
+    if (t.dataset.unreq && confirm(`Reject ${st.name}'s request?`)) act(() => fb.updateDoc(userRef(st.id), { requested }));
     if (t.dataset.del && confirm('Delete this record?')) act(() => fb.deleteDoc(fb.doc(db, 'courses', c.id, 'items', t.dataset.del)));
   };
   app.onsubmit = e => {
@@ -350,18 +360,18 @@ async function admin() {
   app.innerHTML = lmsbar([['fa-rotate', 'Refresh', 'refresh'], ['fa-power-off', 'Sign Out', 'out']])
     + strip('Admin', 'IHT Admin', `<span><i class="fa-solid fa-envelope"></i> ${esc(auth.currentUser.email)}</span>`, '')
     + `<div class="sechead"><h2>Teacher <em>requests</em></h2></div>`
-    + table(['Name', 'Email', 'Phone', 'Registered', ''], pending.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${esc(x.phone)}</td><td>${esc(x.registered)}</td><td><button class="btn blue sm" data-approve="${x.id}">Approve</button> <button class="btn light sm" data-deluser="${x.id}">Reject</button></td></tr>`), 'No requests.')
+    + table(['Name', 'Email', 'Phone', 'Registered', ''], pending.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${esc(x.phone)}</td><td>${esc(x.registered)}</td><td><button class="btn blue sm" data-approve="${esc(x.id)}">Approve</button> <button class="btn light sm" data-deluser="${esc(x.id)}">Reject</button></td></tr>`), 'No requests.')
     + `<div class="sechead"><h2>Teachers <em>(${teachers.length})</em></h2></div>`
-    + table(['Name', 'Email', 'Phone', 'Courses', ''], teachers.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${esc(x.phone)}</td><td>${courses.filter(c => c.teacherId === x.id).length}</td><td>${x.id === ADMIN_UID ? '' : `<button class="btn light sm" data-deluser="${x.id}">Remove</button>`}</td></tr>`), 'No teachers.')
+    + table(['Name', 'Email', 'Phone', 'Courses', ''], teachers.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${esc(x.phone)}</td><td>${courses.filter(c => c.teacherId === x.id).length}</td><td>${x.id === ADMIN_UID ? '' : `<button class="btn light sm" data-deluser="${esc(x.id)}">Remove</button>`}</td></tr>`), 'No teachers.')
     + `<div class="box"><h3>Add a teacher</h3><form class="grid" id="tf">
         <label>Full name<input name="name" required></label>
         <label>Email<input name="email" type="email" required></label>
         ${pwField('Password', 'required minlength="6" autocomplete="new-password"')}
         <p class="err" id="terr" role="alert"></p><button class="btn blue">Add teacher</button></form></div>`
     + `<div class="sechead"><h2>Courses <em>(${courses.length})</em></h2></div>`
-    + table(['Code', 'Title', 'Batch', 'Teacher', 'Students', ''], courses.map(c => `<tr><td>${esc(c.code)}</td><td>${esc(c.title)}</td><td>${esc(c.batch)}</td><td><select data-teacher="${c.id}" aria-label="Teacher of ${esc(c.title)}">${teachers.some(t => t.id === c.teacherId) ? '' : `<option>${name(c.teacherId)}</option>`}${teachers.map(t => `<option value="${t.id}"${t.id === c.teacherId ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></td><td>${students.filter(s => (s.courseIds || []).includes(c.id)).length}</td><td><button class="btn light sm" data-delcourse="${c.id}">Delete</button></td></tr>`), 'No courses yet. Teachers create courses in the Teacher LMS.')
+    + table(['Code', 'Title', 'Batch', 'Teacher', 'Students', ''], courses.map(c => `<tr><td>${esc(c.code)}</td><td>${esc(c.title)}</td><td>${esc(c.batch)}</td><td><select data-teacher="${esc(c.id)}" aria-label="Teacher of ${esc(c.title)}">${teachers.some(t => t.id === c.teacherId) ? '' : `<option>${name(c.teacherId)}</option>`}${teachers.map(t => `<option value="${esc(t.id)}"${t.id === c.teacherId ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></td><td>${students.filter(s => (s.courseIds || []).includes(c.id)).length}</td><td><button class="btn light sm" data-delcourse="${esc(c.id)}">Delete</button></td></tr>`), 'No courses yet. Teachers create courses in the Teacher LMS.')
     + `<div class="sechead"><h2>Students <em>(${students.length})</em></h2></div>`
-    + table(['ID', 'Name', 'NIC', 'Phone', 'Email', 'Courses', ''], students.map(x => `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${esc(x.nic)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td><td>${courses.filter(c => (x.courseIds || []).includes(c.id)).map(c => esc(c.code)).join(', ') || '-'}</td><td><button class="btn light sm" data-deluser="${x.id}">Delete</button></td></tr>`), 'No students yet.');
+    + table(['ID', 'Name', 'NIC', 'Phone', 'Email', 'Courses', ''], students.map(x => `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${esc(x.nic)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td><td>${courses.filter(c => (x.courseIds || []).includes(c.id)).map(c => esc(c.code)).join(', ') || '-'}</td><td><button class="btn light sm" data-deluser="${esc(x.id)}">Delete</button></td></tr>`), 'No students yet.');
 
   app.onclick = e => {
     const t = e.target.closest('[data-act],[data-approve],[data-deluser],[data-delcourse]');
@@ -371,7 +381,7 @@ async function admin() {
     if (a === 'out') fb.signOut(auth);
     if (approve) act(() => fb.updateDoc(userRef(approve), { role: 'teacher' }));
     // shortcut: removes the profile only; the login stays in Firebase Auth (deleting it needs the Admin SDK) but can no longer use the LMS.
-    if (deluser && confirm(`Remove ${users.find(u => u.id === deluser)?.name || 'this account'}? They can no longer use the LMS.`)) act(() => fb.deleteDoc(userRef(deluser)));
+    if (deluser && confirm(`Remove ${users.find(u => u.id === deluser)?.name || 'this account'}? They can no longer use the LMS.`)) act(() => fb.updateDoc(userRef(deluser), { role: 'removed' })); // keeping the profile stops them re-creating it
     if (delcourse && confirm(`Delete "${courses.find(c => c.id === delcourse)?.title}" and everything in it?`)) act(() => deleteCourse(delcourse));
   };
   app.onchange = e => {
@@ -410,6 +420,7 @@ function home(courses) {
 // Sign-in is shared by every tab of the site, so signing out here would also sign out the tab
 // where this account is in use. Say which account is signed in and link to its own page instead.
 function otherAccount(me) {
+  if (me.role === 'removed') me = { ...me, removed: 1 };
   const [href, where] = me.id === ADMIN_UID ? ['admin.html', 'Admin panel'] : me.role === 'student' ? ['student.html', 'Student LMS'] : ['teacher.html', 'Teacher LMS'];
   const label = { student: 'Student', teacher: 'Teacher', admin: 'Admin' }[page];
   app.innerHTML = `<div class="box auth"><h2 class="h2">${label} <em>Login</em></h2><br>
