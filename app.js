@@ -124,7 +124,7 @@ function strip(code, name, meta, btn) {
   return `<div class="strip"><div class="avatar"><i class="fa-solid fa-user"></i></div>
     <div><h1><b>${esc(code)}</b> ${esc(name)}</h1><div class="meta">${meta}</div></div>${btn}</div>`;
 }
-const tiles = () => `<div class="tiles">${SECTIONS.map(s => `<button class="tile" style="background:${s.color}" data-sec="${s.k}"><span>${s.label}</span><i class="fa-solid ${s.icon}"></i></button>`).join('')}</div>`;
+const tiles = () => `<div class="tiles">${SECTIONS.map(s => `<button class="tile" style="--c:${s.color}" data-sec="${s.k}"><span>${s.label}</span><i class="fa-solid ${s.icon}"></i></button>`).join('')}</div>`;
 const sechead = (s, extra = '') => `<div class="sechead"><h2>${head(s.head)}</h2><div>${extra} <button class="btn sm" data-act="home"><i class="fa-solid fa-xmark"></i> close</button></div></div>`;
 const tabsBar = s => (s.tabs ? `<div class="tabs">${s.tabs.map((t, i) => `<button class="${i === tab ? 'on' : ''}" data-tab="${i}">${esc(t)}</button>`).join('')}</div>` : '');
 const courseBlock = (c, inner) => `<details class="course" open><summary>${esc(c.code)} | ${esc(c.title)}<small>Your batch number - ${esc(c.batch)}</small></summary><div class="cbody">${inner}</div></details>`;
