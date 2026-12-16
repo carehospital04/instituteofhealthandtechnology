@@ -354,7 +354,7 @@ function teacher(me, d) {
 // ---------- home ----------
 function home(courses) {
   app.innerHTML = `<section class="hero"><h1>Learning Management System</h1><p>Where Health Care Professionals Equip</p><br>
-    <a class="btn" href="student.html"><i class="fa-solid fa-power-off"></i> Student LMS</a> <a class="btn light" href="teacher.html"><i class="fa-solid fa-chalkboard-user"></i> Teacher Login</a></section>
+    <a class="btn" href="student.html"><i class="fa-solid fa-power-off"></i> Student LMS</a></section>
     <div class="sechead" id="courses"><h2>Our <em>Courses</em></h2></div>
     <div class="cards">${courses.map(c => `<div class="box"><b>${esc(c.title)}</b><p class="empty">Course code ${esc(c.code)}</p><a class="btn sm" href="student.html">Register online</a></div>`).join('') || '<p class="empty">Courses will be listed here soon.</p>'}</div>`;
 }

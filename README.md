@@ -5,7 +5,7 @@ Static LMS, laid out like the IMBS student LMS, in IHT white / blue / red.
 - `index.html` — home page with the course list
 - `student.html` — Student LMS: register, Add Course, My Courses / My Profile / Edit Profile, and the dashboard tiles:
   Notice Board, Time Table, Live Lectures, Free Lessons, Practicals, Assignments, Online Exam, Attendance, Payments, Results, Inquiries
-- `teacher.html` — separate teacher login (not linked from the student page): teachers register online and an existing teacher approves them; create courses, fill every tile for a course (payments, attendance and results can target one student), reply to inquiries, see enrolled students, add teachers
+- `teacher.html` — separate teacher login, not linked from the home or student page (open https://iht-lms.netlify.app/teacher directly): teachers register online and an existing teacher approves them; create courses, fill every tile for a course (payments, attendance and results can target one student), reply to inquiries, see enrolled students, add teachers
 
 ## Firebase
 
