@@ -11,7 +11,7 @@ const CONFIG = {
   appId: '1:605418515719:web:0b822fda8ad11b2b2d69a2',
 };
 // Same uid as isAdmin() in firestore.rules.
-const ADMIN_UID = 'BsaZ8KOubaMlcVm7EAGkS7Z7oIJ2';
+const ADMIN_UID = 'rM2CaiaEcURs8o9Jn6FBzXyRdr92';
 const fbApp = fb.initializeApp(CONFIG);
 const auth = fb.getAuth(fbApp);
 const db = fb.getFirestore(fbApp);
