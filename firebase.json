@@ -11,6 +11,7 @@
     }
   },
   "hosting": {
+    "site": "iht-lms-2026",
     "public": ".",
     "ignore": [
       "firebase.json",

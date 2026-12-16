@@ -23,7 +23,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) failed+
 
 (async () => {
   await new Promise(r => srv.listen(0, r));
-  const base = `http://localhost:${srv.address().port}/`;
+  const base = process.env.BASE || `http://localhost:${srv.address().port}/`; // BASE=https://iht-lms-2026.web.app/ tests the live site
   const b = await chromium.launch();
   const errs = [];
   const mk = async () => { // own context = own signed-in user
