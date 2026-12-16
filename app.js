@@ -74,8 +74,11 @@ function modal(title, body) {
 dlg.addEventListener('click', e => { if (e.target === dlg || 'close' in e.target.dataset) dlg.close(); });
 
 // Runs a write, then redraws; shows the error instead of failing silently.
+// The pressed button shows a spinner and can't be clicked again until the save finishes.
 async function act(fn) {
-  try { await fn(); await render(); } catch (e) { alert(errText(e)); }
+  const b = pressed?.isConnected && pressed.matches('button') ? pressed : null;
+  if (b) { b.disabled = true; b.classList.add('busy'); }
+  try { await fn(); await render(); } catch (e) { alert(errText(e)); } finally { if (b) { b.disabled = false; b.classList.remove('busy'); } }
 }
 
 // ---------- data ----------
@@ -438,5 +441,13 @@ function enter() {
   app.animate([from, to], opt);
   app.querySelectorAll('.tile').forEach((t, i) => t.animate([from, to], { ...opt, delay: i * 30, fill: 'backwards' }));
 }
+// Every press squeezes and darkens briefly, so even a quick tap visibly registers (:active alone is too short to see).
+let pressed = null;
+document.addEventListener('pointerdown', e => {
+  pressed = e.target.closest('button, .btn, .lmsbar a, summary');
+  if (!pressed || pressed.disabled) return;
+  const from = calm.matches ? { filter: 'brightness(0.85)' } : { transform: 'scale(0.95)', filter: 'brightness(0.85)' };
+  pressed.animate([from, { transform: 'none', filter: 'none' }], { duration: 250, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+});
 addEventListener('hashchange', () => render().then(enter));
 fb.onAuthStateChanged(auth, () => { if (!registering) render().then(enter); });
