@@ -193,6 +193,7 @@ function authForm(role, register, msg = '') {
       await fb.setDoc(userRef(user.uid), profile).catch(async x => { await user.delete().catch(() => {}); throw x; });
       registering = false;
       await render();
+      enter();
     } catch (x) {
       registering = false;
       err(errText(x));
@@ -429,5 +430,13 @@ async function render() {
     app.innerHTML = `<p class="err" role="alert">Could not load: ${esc(errText(e))}</p>`;
   }
 }
-addEventListener('hashchange', render);
-fb.onAuthStateChanged(auth, () => { if (!registering) render(); });
+// Navigating (not a data refresh) fades the new page in; dashboard tiles follow with a short stagger.
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+function enter() {
+  const from = calm.matches ? { opacity: 0 } : { opacity: 0, transform: 'translateY(6px)' }, to = { opacity: 1, transform: 'none' };
+  const opt = { duration: 200, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' };
+  app.animate([from, to], opt);
+  app.querySelectorAll('.tile').forEach((t, i) => t.animate([from, to], { ...opt, delay: i * 30, fill: 'backwards' }));
+}
+addEventListener('hashchange', () => render().then(enter));
+fb.onAuthStateChanged(auth, () => { if (!registering) render().then(enter); });
