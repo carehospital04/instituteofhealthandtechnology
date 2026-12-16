@@ -5,13 +5,14 @@ Static LMS, laid out like the IMBS student LMS, in IHT white / blue / red.
 - `index.html` — home page with the course list
 - `student.html` — Student LMS: register, Add Course, My Courses / My Profile / Edit Profile, and the dashboard tiles:
   Notice Board, Time Table, Live Lectures, Free Lessons, Practicals, Assignments, Online Exam, Attendance, Payments, Results, Inquiries
-- `teacher.html` — separate teacher login, not linked from the home or student page (open https://iht-lms.netlify.app/teacher directly): teachers register online and an existing teacher approves them; create courses, fill every tile for a course (payments, attendance and results can target one student), reply to inquiries, see enrolled students, add teachers
+- `teacher.html` — separate teacher login, not linked from the home or student page (open https://iht-lms.netlify.app/teacher directly): teachers register online and wait for the admin; create courses, fill every tile for a course (payments, attendance and results can target one student), reply to inquiries, see enrolled students
+- `admin.html` — admin panel, only for the admin account and not linked from any page (open https://iht-lms.netlify.app/admin): approve or reject teacher requests, add and remove teachers, change a course's teacher or delete it, delete students. Removing someone deletes their profile; their login stays in Firebase Auth but can no longer use the LMS
 
 ## Firebase
 
 Data and logins live in Firebase project `iht-lms-2026` (Firestore + email/password Auth).
 
-- First teacher (admin): `instituteofhealthandtechnology@gmail.com`. Its user id is written in `firestore.rules`; other teachers are added from the teacher dashboard.
+- First teacher (admin): `instituteofhealthandtechnology@gmail.com`. Its user id is written in `firestore.rules`; other teachers are added or approved from the admin panel.
 - Security rules (`firestore.rules`): students see content only in courses they joined, and only their own payments, attendance, results and inquiries; only teachers add or change content; nobody can change their own role or student ID.
 - The Firebase SDK is bundled into `assets/firebase.js` (`npm install && npm run build:firebase` to rebuild).
 

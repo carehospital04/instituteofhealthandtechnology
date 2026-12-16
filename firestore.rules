@@ -4,7 +4,7 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function hasDoc() { return exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
     function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
-    // The institute admin account is the first teacher; other teachers are added or approved by a teacher.
+    // The institute admin account (admin.html) adds, approves and removes teachers, and is also a teacher.
     function isAdmin() { return signedIn() && request.auth.uid == 'BsaZ8KOubaMlcVm7EAGkS7Z7oIJ2'; }
     function isTeacher() { return isAdmin() || (signedIn() && hasDoc() && me().role == 'teacher'); }
     function enrolled(cid) { return signedIn() && hasDoc() && cid in me().courseIds; }
@@ -13,16 +13,16 @@ service cloud.firestore {
       allow read: if signedIn() && (request.auth.uid == uid || isTeacher());
       allow create: if signedIn() && (
         (request.auth.uid == uid && request.resource.data.role in ['student', 'pendingTeacher'] && request.resource.data.courseIds == [])
-        || (request.resource.data.role == 'teacher' && isTeacher()));
+        || (request.resource.data.role == 'teacher' && isAdmin()));
       // Users edit their own profile (students also enrol here) but can never change role or ID.
       allow update: if signedIn() && request.auth.uid == uid
         && request.resource.data.role == resource.data.role
         && request.resource.data.get('code', '') == resource.data.get('code', '');
-      // A teacher approves a self-registered teacher; nothing else in the profile changes.
-      allow update: if isTeacher() && resource.data.role == 'pendingTeacher'
+      // The admin approves a self-registered teacher; nothing else in the profile changes.
+      allow update: if isAdmin() && resource.data.role == 'pendingTeacher'
         && request.resource.data.role == 'teacher'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']);
-      allow delete: if isTeacher();
+      allow delete: if isAdmin();
     }
 
     match /courses/{cid} {
