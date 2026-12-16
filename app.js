@@ -1,6 +1,21 @@
-// IHT LMS — layout follows the IMBS student LMS; data lives in this browser's localStorage.
-// shortcut: no server, so data is per-browser and passwords are not secret; move to a real backend (Firebase/Supabase) before real students use it.
-const KEY = 'iht-lms-v2';
+// IHT LMS — layout follows the IMBS student LMS; data and logins live in Firebase (project iht-lms-2026).
+import * as fb from './assets/firebase.js';
+
+// Web config is public by design; security comes from firestore.rules.
+const CONFIG = {
+  apiKey: 'AIzaSyBibjYmsmzKIbtzGJOs6f97R54TPdll-0A',
+  authDomain: 'iht-lms-2026.firebaseapp.com',
+  projectId: 'iht-lms-2026',
+  storageBucket: 'iht-lms-2026.firebasestorage.app',
+  messagingSenderId: '605418515719',
+  appId: '1:605418515719:web:0b822fda8ad11b2b2d69a2',
+};
+const fbApp = fb.initializeApp(CONFIG);
+const auth = fb.getAuth(fbApp);
+const db = fb.getFirestore(fbApp);
+const userRef = uid => fb.doc(db, 'users', uid);
+const itemsCol = cid => fb.collection(db, 'courses', cid, 'items');
+const all = async q => (await fb.getDocs(q)).docs.map(s => ({ id: s.id, ...s.data() }));
 
 // Every dashboard tile. tabs: sub-tabs; table: show as table; perStudent: teacher can target one student.
 const SECTIONS = [
@@ -19,43 +34,68 @@ const SECTIONS = [
 const SEC = Object.fromEntries(SECTIONS.map(s => [s.k, s]));
 const LONG = ['details', 'message', 'reply', 'remarks'];
 
-const SEED = {
-  teachers: [{ id: 't1', name: 'IHT Admin', email: 'teacher@iht.lk', pass: 'teacher123' }],
-  students: [],
-  courses: [{
-    id: 'c1', code: '00001', title: 'Diploma in Nursing Care', batch: 'DNC01', teacherId: 't1', students: [],
-    items: {
-      notice: [{ id: 'n1', title: 'Welcome to IHT LMS', details: 'Check the time table and join the first lecture.', link: '' }],
-      timetable: [{ id: 'tt1', tab: 0, code: 'DNC101', subject: 'Fundamentals of Nursing', lecturer: 'IHT Lecturer', day: 'Saturday', time: '09:00 AM - 12:00 PM', remarks: 'Lectures start next month.' }],
-      free: [{ id: 'f1', subject: 'DNC000 Free Lesson', title: 'Introduction to the course', link: '', details: 'Read the course outline.' }],
-    },
-  }],
-};
-
-const load = () => JSON.parse(localStorage.getItem(KEY)) || structuredClone(SEED);
-const save = d => localStorage.setItem(KEY, JSON.stringify(d));
-const uid = () => Math.random().toString(36).slice(2, 10);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const safeUrl = u => (/^https?:\/\//i.test(u || '') ? u : '');
 const ytId = url => (String(url).match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/) || [])[1];
-const session = () => JSON.parse(sessionStorage.getItem('iht-user') || 'null');
-const setSession = u => (u ? sessionStorage.setItem('iht-user', JSON.stringify(u)) : sessionStorage.removeItem('iht-user'));
 const formData = f => Object.fromEntries(new FormData(f));
 const hash = () => Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
 const go = h => (location.hash = h);
 const head = h => { const [a, b] = h.split('|'); return `${esc(a)} <em>${esc(b)}</em>`; };
 const inCourse = (c, id) => c.students.some(s => s.id === id);
+const AUTH_ERR = {
+  'auth/invalid-credential': 'Wrong email or password.', 'auth/wrong-password': 'Wrong email or password.', 'auth/user-not-found': 'Wrong email or password.',
+  'auth/email-already-in-use': 'An account with this email already exists.', 'auth/weak-password': 'Password must be at least 6 characters.',
+  'auth/requires-recent-login': 'Please sign out and sign in again, then change your password.', 'auth/too-many-requests': 'Too many tries. Wait a few minutes and try again.',
+};
+const errText = e => AUTH_ERR[e?.code] || e?.message || String(e);
 
 const app = document.getElementById('app');
 const dlg = document.getElementById('dlg');
 const page = document.body.dataset.page;
 let tab = 0; // active sub-tab on a section page
+let registering = false; // auth state fires before the new profile is written
+let flash = ''; // message to show on the next login form
 
 function modal(title, body) {
   dlg.innerHTML = `<header><h3>${title}</h3><button class="x" aria-label="Close" data-close>×</button></header><div class="db">${body}</div>`;
   dlg.showModal();
 }
 dlg.addEventListener('click', e => { if (e.target === dlg || 'close' in e.target.dataset) dlg.close(); });
+
+// Runs a write, then redraws; shows the error instead of failing silently.
+async function act(fn) {
+  try { await fn(); await render(); } catch (e) { alert(errText(e)); }
+}
+
+// ---------- data ----------
+async function getMe(user) {
+  if (!user) return null;
+  const s = await fb.getDoc(userRef(user.uid));
+  if (s.exists()) return { id: user.uid, ...s.data() };
+  if (page !== 'teacher') return null;
+  // First sign-in of the admin account: the rules let only the admin create its own teacher profile.
+  const me = { role: 'teacher', name: 'IHT Admin', email: user.email, courseIds: [] };
+  try { await fb.setDoc(userRef(user.uid), me); return { id: user.uid, ...me }; } catch { return null; }
+}
+
+async function loadData(me) {
+  const h = hash(), teacher = me.role === 'teacher';
+  const courses = await all(fb.collection(db, 'courses'));
+  // shortcut: teachers load every student at once; page this when students reach the thousands.
+  const students = teacher ? await all(fb.query(fb.collection(db, 'users'), fb.where('role', '==', 'student'))) : [me];
+  courses.forEach(c => {
+    c.items = {};
+    c.students = students.filter(s => (s.courseIds || []).includes(c.id)).map(s => ({ id: s.id, at: s.enrolled?.[c.id] }));
+  });
+  const want = !h.s ? [] : courses.filter(c => (teacher ? c.id === h.c : inCourse(c, me.id)));
+  await Promise.all(want.map(async c => {
+    // Students may only query what the rules let them read: items for everyone ('') and their own.
+    const items = teacher ? await all(itemsCol(c.id))
+      : (await Promise.all(['', me.id].map(v => all(fb.query(itemsCol(c.id), fb.where('student', '==', v)))))).flat();
+    items.sort((a, b) => (a.at || 0) - (b.at || 0)).forEach(i => (c.items[i.sec] ||= []).push(i));
+  }));
+  return { courses, students };
+}
 
 // ---------- shared pieces ----------
 function lmsbar(links) {
@@ -82,7 +122,7 @@ function linkBtn(url, text = 'Open') {
 function itemsView(s, c, items, teacher, d) {
   if (s.tabs) items = items.filter(i => (+i.tab || 0) === tab);
   if (!items.length) return '<p class="empty">No records yet.</p>';
-  const del = i => (teacher ? `<button class="btn light sm" data-del="${i.id}" data-course="${c.id}">Delete</button>` : '');
+  const del = i => (teacher ? `<button class="btn light sm" data-del="${i.id}">Delete</button>` : '');
   const who = i => (i.student ? esc(d.students.find(x => x.id === i.student)?.name || 'Removed student') : 'All students');
   if (s.k === 'notice') {
     return items.map(i => `<div class="notice"><div><h4>${esc(i.title)}</h4><div class="pre">${esc(i.details)}</div></div><div>${linkBtn(i.link, 'View')} ${del(i)}</div></div>`).join('');
@@ -91,7 +131,7 @@ function itemsView(s, c, items, teacher, d) {
     const cols = Object.entries(s.fields).filter(([k]) => k !== 'link');
     return `<div style="overflow-x:auto"><table><tr>${teacher && s.perStudent ? '<th>Student</th>' : ''}${cols.map(([, l]) => `<th>${esc(l)}</th>`).join('')}${s.fields.link ? '<th></th>' : ''}${teacher ? '<th></th>' : ''}</tr>
       ${items.map(i => `<tr>${teacher && s.perStudent ? `<td>${who(i)}</td>` : ''}${cols.map(([k]) => `<td class="pre">${
-        teacher && k === 'reply' ? `<form data-reply="${i.id}" data-course="${c.id}" class="grid"><textarea name="reply" rows="2">${esc(i.reply)}</textarea><button class="btn sm blue">Save reply</button></form>` : esc(i[k]) || '-'
+        teacher && k === 'reply' ? `<form data-reply="${i.id}" class="grid"><textarea name="reply" rows="2">${esc(i.reply)}</textarea><button class="btn sm blue">Save reply</button></form>` : esc(i[k]) || '-'
       }</td>`).join('')}${s.fields.link ? `<td>${linkBtn(i.link)}</td>` : ''}${teacher ? `<td>${del(i)}</td>` : ''}</tr>`).join('')}</table></div>`;
   }
   const groups = {};
@@ -102,7 +142,7 @@ function itemsView(s, c, items, teacher, d) {
 }
 
 // ---------- auth ----------
-function authForm(role, register) {
+function authForm(role, register, msg = '') {
   const label = role === 'teacher' ? 'Teacher' : 'Student';
   app.innerHTML = `<div class="box auth"><h2 class="h2">${label} <em>${register ? 'Register' : 'Login'}</em></h2><br>
     <form id="f" class="grid">${register ? `<label>Full name<input name="name" required></label>
@@ -111,23 +151,40 @@ function authForm(role, register) {
       <label>Address<textarea name="address" rows="2" required></textarea></label>` : ''}
       <label>Email<input name="email" type="email" required autocomplete="username"></label>
       <label>Password<input name="pass" type="password" required minlength="6" autocomplete="${register ? 'new' : 'current'}-password"></label>
-      <p class="err" id="err" role="alert"></p>
+      <p class="err" id="err" role="alert">${esc(msg)}</p>
       <button class="btn">${register ? 'Register' : 'Log in'}</button></form><br>
+    ${register ? '' : '<p><a href="#" id="forgot">Forgot password?</a></p>'}
     ${role === 'student' ? `<p>${register ? 'Already registered? <a href="#" id="sw">Log in</a>' : 'New student? <a href="#" id="sw">Register online</a>'}</p>`
                          : '<p>Teacher accounts are created by an existing teacher. <a href="student.html">Student LMS →</a></p>'}</div>`;
+  const f = document.getElementById('f');
+  const err = m => (document.getElementById('err').textContent = m);
   document.getElementById('sw')?.addEventListener('click', e => { e.preventDefault(); authForm(role, !register); });
-  document.getElementById('f').addEventListener('submit', e => {
+  document.getElementById('forgot')?.addEventListener('click', async e => {
     e.preventDefault();
-    const v = formData(e.target), d = load(), list = d[role + 's'], email = v.email.trim().toLowerCase();
-    const err = m => (document.getElementById('err').textContent = m);
-    let u;
-    if (register) {
-      if (list.some(x => x.email === email)) return err('An account with this email already exists.');
-      u = { ...v, id: uid(), code: 'IHT' + (10001 + list.length), name: v.name.trim(), email, registered: new Date().toISOString().slice(0, 10) };
-      list.push(u); save(d);
-    } else if (!(u = list.find(x => x.email === email && x.pass === v.pass))) return err('Wrong email or password.');
-    setSession({ role, id: u.id });
-    render();
+    const email = f.email.value.trim();
+    if (!email) return err('Type your email above, then click Forgot password.');
+    try { await fb.sendPasswordResetEmail(auth, email); err('Password reset email sent. Check your inbox.'); } catch (x) { err(errText(x)); }
+  });
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const v = formData(f), email = v.email.trim().toLowerCase();
+    f.querySelector('button').disabled = true;
+    try {
+      if (!register) return await fb.signInWithEmailAndPassword(auth, email, v.pass); // onAuthStateChanged redraws
+      registering = true;
+      const { user } = await fb.createUserWithEmailAndPassword(auth, email, v.pass);
+      // shortcut: ID is time-based, not sequential; use a counter document if sequential IDs are required.
+      await fb.setDoc(userRef(user.uid), {
+        role: 'student', code: 'IHT' + String(Date.now()).slice(-6), name: v.name.trim(), nic: v.nic, phone: v.phone, address: v.address,
+        email, school: '', dob: '', registered: new Date().toISOString().slice(0, 10), courseIds: [], enrolled: {},
+      });
+      registering = false;
+      await render();
+    } catch (x) {
+      registering = false;
+      err(errText(x));
+      f.querySelector('button').disabled = false;
+    }
   });
 }
 
@@ -140,10 +197,8 @@ function student(me, d) {
   else {
     const contact = s.k === 'inquiries' ? '<div class="box"><b>Contact information</b><br>Email: <a href="mailto:instituteofhealthandtechnology@gmail.com">instituteofhealthandtechnology@gmail.com</a></div>' : '';
     body = sechead(s) + tabsBar(s) + contact + (mine.length ? mine.map(c => {
-      let items = (c.items[s.k] || []).filter(i => !i.student || i.student === me.id);
-      let extra = '';
-      if (s.k === 'inquiries') extra = `<div class="box"><form class="grid" data-ask="${c.id}"><label>Subject<input name="subject" required></label><label>Message<textarea name="message" rows="3" required></textarea></label><button class="btn">Send inquiry</button></form></div>`;
-      return courseBlock(c, extra + itemsView(s, c, items, false, d));
+      const extra = s.k === 'inquiries' ? `<div class="box"><form class="grid" data-ask="${c.id}"><label>Subject<input name="subject" required></label><label>Message<textarea name="message" rows="3" required></textarea></label><button class="btn">Send inquiry</button></form></div>` : '';
+      return courseBlock(c, extra + itemsView(s, c, c.items[s.k] || [], false, d));
     }).join('') : '<p class="empty">You are not enrolled in a course yet. Click <b>Add Course</b>.</p>');
   }
   app.innerHTML = lmsbar([['fa-house', 'Home', 'home'], ['fa-graduation-cap', 'My Courses', 'courses'], ['fa-user', 'My Profile', 'profile'], ['fa-pen-to-square', 'Edit Profile', 'edit'], ['fa-power-off', 'Sign Out', 'out']])
@@ -153,13 +208,13 @@ function student(me, d) {
   app.onclick = e => {
     const t = e.target.closest('[data-act],[data-sec],[data-tab]');
     if (!t) return;
-    const { act, sec } = t.dataset;
+    const { act: a, sec } = t.dataset;
     if (sec) { tab = 0; go('s=' + sec); }
     if (t.dataset.tab) { tab = +t.dataset.tab; render(); }
-    if (act === 'home') go('');
-    if (act === 'out') { setSession(null); go(''); render(); }
-    if (act === 'profile') modal('Profile Information', `<table>${[['', me.code, me.name], ['fa-id-card', 'NIC', me.nic], ['fa-user', 'Registered', me.registered], ['fa-location-dot', 'Address', me.address], ['fa-phone', 'Contact', me.phone], ['fa-envelope', 'Email', me.email], ['fa-building-columns', 'School / Workplace', me.school]].map(([i, k, v]) => `<tr><td>${i ? `<i class="fa-solid ${i}"></i> ` : ''}${esc(k)}</td><td>${esc(v) || '-'}</td></tr>`).join('')}</table><p class="empty">Please contact the front office if your profile information is not correct.</p>`);
-    if (act === 'edit') {
+    if (a === 'home') go('');
+    if (a === 'out') { go(''); fb.signOut(auth); }
+    if (a === 'profile') modal('Profile Information', `<table>${[['', me.code, me.name], ['fa-id-card', 'NIC', me.nic], ['fa-user', 'Registered', me.registered], ['fa-location-dot', 'Address', me.address], ['fa-phone', 'Contact', me.phone], ['fa-envelope', 'Email', me.email], ['fa-building-columns', 'School / Workplace', me.school]].map(([i, k, v]) => `<tr><td>${i ? `<i class="fa-solid ${i}"></i> ` : ''}${esc(k)}</td><td>${esc(v) || '-'}</td></tr>`).join('')}</table><p class="empty">Please contact the front office if your profile information is not correct.</p>`);
+    if (a === 'edit') {
       modal('Edit My Information', `<form class="grid" id="ef">
         <label>Full Name *<input name="name" required value="${esc(me.name)}"></label>
         <label>Date of Birth<input name="dob" type="date" value="${esc(me.dob)}"></label>
@@ -170,31 +225,36 @@ function student(me, d) {
         <button class="btn">Save</button></form>`);
       document.getElementById('ef').onsubmit = ev => {
         ev.preventDefault();
-        const v = formData(ev.target);
-        if (!v.pass) delete v.pass;
-        Object.assign(d.students.find(x => x.id === me.id), v); save(d); dlg.close(); render();
+        const { pass, ...v } = formData(ev.target);
+        act(async () => {
+          await fb.updateDoc(userRef(me.id), v);
+          if (pass) await fb.updatePassword(auth.currentUser, pass);
+          dlg.close();
+        });
       };
     }
-    if (act === 'courses') {
+    if (a === 'courses') {
       const others = d.courses.filter(c => !inCourse(c, me.id));
-      modal('My <em style="font-style:normal;color:var(--red)">Courses</em>', `<table><tr><th>#</th><th>Enrolled</th><th>Course</th></tr>${mine.map((c, i) => `<tr><td>${i + 1}</td><td>${esc(c.students.find(s => s.id === me.id).at)}</td><td>${esc(c.code)} | ${esc(c.title)}</td></tr>`).join('') || '<tr><td colspan="3">No courses yet.</td></tr>'}</table>
+      modal('My <em style="font-style:normal;color:var(--red)">Courses</em>', `<table><tr><th>#</th><th>Enrolled</th><th>Course</th></tr>${mine.map((c, i) => `<tr><td>${i + 1}</td><td>${esc(me.enrolled?.[c.id])}</td><td>${esc(c.code)} | ${esc(c.title)}</td></tr>`).join('') || '<tr><td colspan="3">No courses yet.</td></tr>'}</table>
         <h2 class="h2" style="margin:25px 0 15px">Enroll <em>New Course</em></h2>
         ${others.length ? `<form id="enf" class="grid">${others.map(c => `<label class="radio"><input type="radio" name="c" value="${c.id}" required> ${esc(c.title)}</label>`).join('')}<button class="btn">Enroll</button></form>` : '<p class="empty">No other courses available.</p>'}`);
       const f = document.getElementById('enf');
       if (f) f.onsubmit = ev => {
         ev.preventDefault();
-        d.courses.find(c => c.id === formData(f).c).students.push({ id: me.id, at: new Date().toLocaleString() });
-        save(d); dlg.close(); render();
+        const cid = formData(f).c;
+        act(async () => {
+          await fb.updateDoc(userRef(me.id), { courseIds: fb.arrayUnion(cid), ['enrolled.' + cid]: new Date().toLocaleString() });
+          dlg.close();
+        });
       };
     }
   };
   app.onsubmit = e => {
-    const id = e.target.dataset.ask;
-    if (!id) return;
+    const cid = e.target.dataset.ask;
+    if (!cid) return;
     e.preventDefault();
-    const c = d.courses.find(c => c.id === id);
-    (c.items.inquiries ||= []).push({ id: uid(), student: me.id, ...formData(e.target), reply: '' });
-    save(d); render();
+    const v = formData(e.target);
+    act(() => fb.addDoc(itemsCol(cid), { sec: 'inquiries', tab: 0, student: me.id, subject: v.subject, message: v.message, reply: '', at: Date.now() }));
   };
 }
 
@@ -205,9 +265,9 @@ function teacher(me, d) {
   const c = mine.find(c => c.id === h.c), s = SEC[h.s];
   let body;
   if (!c) {
-    body = `<div class="sechead"><h2>My <em>Courses</em></h2></div><div class="cards">${mine.map(c => `<div class="box"><b>${esc(c.code)} | ${esc(c.title)}</b><p class="empty">Batch ${esc(c.batch)} · ${c.students.length} student(s)</p><button class="btn blue sm" data-open="${c.id}">Manage course</button></div>`).join('') || '<p class="empty">No courses yet.</p>'}</div>
+    body = `<div class="sechead"><h2>My <em>Courses</em></h2></div><div class="cards">${mine.map(c => `<div class="box"><b>${esc(c.code)} | ${esc(c.title)}</b><p class="empty">Batch ${esc(c.batch)} · ${c.students.length} student(s)</p><button class="btn blue sm" data-open="${c.id}">Manage course</button></div>`).join('') || '<p class="empty">No courses yet. Create your first course below.</p>'}</div>
       <div class="box" id="newcourse"><h3>Create course</h3><form class="grid" id="cf">
-        <label>Course code<input name="code" required placeholder="00002"></label>
+        <label>Course code<input name="code" required placeholder="00001"></label>
         <label>Course title<input name="title" required></label>
         <label>Batch number<input name="batch" required></label>
         <button class="btn">Create course</button></form></div>
@@ -217,7 +277,7 @@ function teacher(me, d) {
         <label>Password<input name="pass" type="password" required minlength="6" autocomplete="new-password"></label>
         <p class="err" id="terr" role="alert"></p><button class="btn blue">Add teacher</button></form></div>`;
   } else if (!s) {
-    const studs = c.students.map(x => ({ ...d.students.find(s => s.id === x.id), at: x.at })).filter(x => x.id);
+    const studs = c.students.map(x => ({ ...d.students.find(s => s.id === x.id), at: x.at }));
     body = courseBlock(c, `${tiles()}<h3>Enrolled students (${studs.length})</h3><div style="overflow-x:auto"><table><tr><th>ID</th><th>Name</th><th>NIC</th><th>Phone</th><th>Email</th><th>Enrolled</th></tr>${studs.map(x => `<tr><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td>${esc(x.nic)}</td><td>${esc(x.phone)}</td><td>${esc(x.email)}</td><td>${esc(x.at)}</td></tr>`).join('') || '<tr><td colspan="6">No students yet.</td></tr>'}</table></div>
       <p><button class="btn light sm" data-act="delcourse">Delete course</button></p>`);
   } else {
@@ -235,48 +295,71 @@ function teacher(me, d) {
   app.onclick = e => {
     const t = e.target.closest('[data-act],[data-sec],[data-tab],[data-open],[data-del]');
     if (!t) return;
-    const { act, sec, open } = t.dataset;
+    const { act: a, sec, open } = t.dataset;
     if (open) go('c=' + open);
     if (sec) { tab = 0; go(`c=${c.id}&s=${sec}`); }
     if (t.dataset.tab) { tab = +t.dataset.tab; render(); }
-    if (act === 'dash') go('');
-    if (act === 'home') go('c=' + c.id);
-    if (act === 'newcourse') { go(''); setTimeout(() => document.getElementById('newcourse')?.scrollIntoView()); }
-    if (act === 'out') { setSession(null); go(''); render(); }
-    if (act === 'delcourse' && confirm(`Delete "${c.title}" and everything in it?`)) { d.courses = d.courses.filter(x => x !== c); save(d); go(''); }
-    if (t.dataset.del && confirm('Delete this record?')) { c.items[s.k] = c.items[s.k].filter(i => i.id !== t.dataset.del); save(d); render(); }
+    if (a === 'dash') go('');
+    if (a === 'home') go('c=' + c.id);
+    if (a === 'newcourse') { go(''); setTimeout(() => document.getElementById('newcourse')?.scrollIntoView(), 500); }
+    if (a === 'out') { go(''); fb.signOut(auth); }
+    if (a === 'delcourse' && confirm(`Delete "${c.title}" and everything in it?`)) {
+      act(async () => {
+        const b = fb.writeBatch(db);
+        (await fb.getDocs(itemsCol(c.id))).forEach(x => b.delete(x.ref));
+        b.delete(fb.doc(db, 'courses', c.id));
+        await b.commit();
+        go('');
+      });
+    }
+    if (t.dataset.del && confirm('Delete this record?')) act(() => fb.deleteDoc(fb.doc(db, 'courses', c.id, 'items', t.dataset.del)));
   };
   app.onsubmit = e => {
     e.preventDefault();
     const f = e.target, v = formData(f);
-    if (f.id === 'cf') { const n = { id: uid(), teacherId: me.id, students: [], items: {}, ...v }; d.courses.push(n); save(d); go('c=' + n.id); }
-    if (f.id === 'af') { (c.items[s.k] ||= []).push({ id: uid(), tab, ...v }); save(d); render(); }
-    if (f.dataset.reply) { c.items.inquiries.find(i => i.id === f.dataset.reply).reply = v.reply; save(d); render(); }
+    if (f.id === 'cf') act(async () => { const r = await fb.addDoc(fb.collection(db, 'courses'), { ...v, teacherId: me.id, at: Date.now() }); go('c=' + r.id); });
+    if (f.id === 'af') act(() => fb.addDoc(itemsCol(c.id), { student: '', ...v, sec: s.k, tab, at: Date.now() }));
+    if (f.dataset.reply) act(() => fb.updateDoc(fb.doc(db, 'courses', c.id, 'items', f.dataset.reply), { reply: v.reply }));
     if (f.id === 'tf') {
-      const email = v.email.trim().toLowerCase();
-      if (d.teachers.some(x => x.email === email)) return (document.getElementById('terr').textContent = 'That email is already a teacher.');
-      d.teachers.push({ id: uid(), name: v.name.trim(), email, pass: v.pass }); save(d);
-      f.reset(); document.getElementById('terr').textContent = 'Teacher added. They can log in at the Teacher Login page.';
+      const msg = m => (document.getElementById('terr').textContent = m);
+      (async () => {
+        // A second app instance creates the account without signing this teacher out.
+        const tmp = fb.initializeApp(CONFIG, 'add-teacher-' + Date.now());
+        try {
+          const email = v.email.trim().toLowerCase();
+          const { user } = await fb.createUserWithEmailAndPassword(fb.getAuth(tmp), email, v.pass);
+          await fb.setDoc(userRef(user.uid), { role: 'teacher', name: v.name.trim(), email, courseIds: [] });
+          f.reset(); msg('Teacher added. They can log in at the Teacher Login page.');
+        } catch (x) { msg(errText(x)); } finally { await fb.deleteApp(tmp); }
+      })();
     }
   };
 }
 
 // ---------- home ----------
-function home(d) {
+function home(courses) {
   app.innerHTML = `<section class="hero"><h1>Learning Management System</h1><p>Where Health Care Professionals Equip</p><br>
     <a class="btn" href="student.html"><i class="fa-solid fa-power-off"></i> Student LMS</a> <a class="btn light" href="teacher.html"><i class="fa-solid fa-chalkboard-user"></i> Teacher Login</a></section>
     <div class="sechead" id="courses"><h2>Our <em>Courses</em></h2></div>
-    <div class="cards">${d.courses.map(c => `<div class="box"><b>${esc(c.title)}</b><p class="empty">Course code ${esc(c.code)}</p><a class="btn sm" href="student.html">Register online</a></div>`).join('')}</div>`;
+    <div class="cards">${courses.map(c => `<div class="box"><b>${esc(c.title)}</b><p class="empty">Course code ${esc(c.code)}</p><a class="btn sm" href="student.html">Register online</a></div>`).join('') || '<p class="empty">Courses will be listed here soon.</p>'}</div>`;
 }
 
-function render() {
-  const d = load(), u = session();
+async function render() {
   app.onclick = app.onsubmit = null;
-  if (page === 'index') return home(d);
-  const me = u?.role === page && d[page + 's'].find(x => x.id === u.id);
-  if (!me) return authForm(page, false);
-  page === 'teacher' ? teacher(me, d) : student(me, d);
-  scrollTo(0, 0);
+  try {
+    if (page === 'index') return home(await all(fb.collection(db, 'courses')));
+    const me = await getMe(auth.currentUser);
+    if (!me || me.role !== page) {
+      if (me) { flash = `This is not a ${page} account.`; return fb.signOut(auth); } // e.g. a student on the teacher page; signOut redraws
+      authForm(page, false, flash);
+      flash = '';
+      return;
+    }
+    const d = await loadData(me);
+    page === 'teacher' ? teacher(me, d) : student(me, d);
+  } catch (e) {
+    app.innerHTML = `<p class="err" role="alert">Could not load: ${esc(errText(e))}</p>`;
+  }
 }
 addEventListener('hashchange', render);
-render();
+fb.onAuthStateChanged(auth, () => { if (!registering) render(); });
