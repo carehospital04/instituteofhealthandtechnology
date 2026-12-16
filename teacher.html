@@ -3,17 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Teacher Portal — IHT LMS</title>
+<title>Teacher Portal — Institute of Health & Technology</title>
 <link rel="icon" href="assets/logo.jpg">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700&display=swap">
+<link rel="stylesheet" href="assets/fa/css/all.min.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body data-page="teacher">
-<header>
-  <a href="index.html" style="border:0;padding:0"><img src="assets/logo.jpg" alt="Institute of Health &amp; Technology"></a>
-  <nav id="nav"></nav>
-</header>
-<main id="app"></main>
-<footer>© Institute of Health &amp; Technology · <a href="mailto:instituteofhealthandtechnology@gmail.com">instituteofhealthandtechnology@gmail.com</a></footer>
+<div class="topbar"><div class="wrap"><a href="student.html"><i class="fa-solid fa-power-off"></i> STUDENT LMS</a><a href="teacher.html"><i class="fa-solid fa-chalkboard-user"></i> TEACHER LOGIN</a><a href="mailto:instituteofhealthandtechnology@gmail.com"><i class="fa-solid fa-envelope"></i> Support <b>instituteofhealthandtechnology@gmail.com</b></a></div></div>
+<div class="site"><div class="wrap">
+  <a href="index.html"><img src="assets/logo.jpg" alt="Institute of Health &amp; Technology"></a>
+  <nav><a href="index.html" aria-label="Home"><i class="fa-solid fa-house"></i></a><a href="index.html#courses">Courses</a><a href="student.html">Student LMS</a><a href="teacher.html">Teacher Login</a><a href="mailto:instituteofhealthandtechnology@gmail.com">Inquiries</a></nav>
+</div></div>
+<main class="wrap" id="app"></main>
+<dialog id="dlg"></dialog>
+<footer>© Institute of Health &amp; Technology — Where Health Care Professionals Equip</footer>
 <script src="app.js"></script>
 </body>
 </html>
