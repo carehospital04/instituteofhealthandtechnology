@@ -40,6 +40,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) process
   // teacher replies
   p = tp;
   await p.goto(base + 'teacher.html#c=c1&s=inquiries'); await p.fill('[data-reply] textarea', 'Next month'); await p.click('[data-reply] .btn');
+  p = sp; await p.goto(base + 'student.html#s=inquiries'); await p.reload(); ok(await has('td:text("Next month")'), 'student sees reply');
   await p.goto(base + 'student.html'); await shot('student-home2');
   ok(errs.length === 0, 'no page errors ' + errs.join('; '));
   await b.close();
