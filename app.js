@@ -48,6 +48,15 @@ const AUTH_ERR = {
   'auth/requires-recent-login': 'Please sign out and sign in again, then change your password.', 'auth/too-many-requests': 'Too many tries. Wait a few minutes and try again.',
 };
 const errText = e => AUTH_ERR[e?.code] || e?.message || String(e);
+const pwField = (label, attrs) => `<label>${label}<span class="pw"><input name="pass" type="password" ${attrs}><button type="button" class="eye" aria-label="Show password"><i class="fa-solid fa-eye"></i></button></span></label>`;
+document.addEventListener('click', e => {
+  const b = e.target.closest('.eye');
+  if (!b) return;
+  const i = b.previousElementSibling, show = i.type === 'password';
+  i.type = show ? 'text' : 'password';
+  b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  b.firstElementChild.className = 'fa-solid ' + (show ? 'fa-eye-slash' : 'fa-eye');
+});
 
 const app = document.getElementById('app');
 const dlg = document.getElementById('dlg');
@@ -83,6 +92,7 @@ async function loadData(me) {
   const courses = await all(fb.collection(db, 'courses'));
   // shortcut: teachers load every student at once; page this when students reach the thousands.
   const students = teacher ? await all(fb.query(fb.collection(db, 'users'), fb.where('role', '==', 'student'))) : [me];
+  const pending = teacher ? await all(fb.query(fb.collection(db, 'users'), fb.where('role', '==', 'pendingTeacher'))) : [];
   courses.forEach(c => {
     c.items = {};
     c.students = students.filter(s => (s.courseIds || []).includes(c.id)).map(s => ({ id: s.id, at: s.enrolled?.[c.id] }));
@@ -94,7 +104,7 @@ async function loadData(me) {
       : (await Promise.all(['', me.id].map(v => all(fb.query(itemsCol(c.id), fb.where('student', '==', v)))))).flat();
     items.sort((a, b) => (a.at || 0) - (b.at || 0)).forEach(i => (c.items[i.sec] ||= []).push(i));
   }));
-  return { courses, students };
+  return { courses, students, pending };
 }
 
 // ---------- shared pieces ----------
@@ -146,16 +156,16 @@ function authForm(role, register, msg = '') {
   const label = role === 'teacher' ? 'Teacher' : 'Student';
   app.innerHTML = `<div class="box auth"><h2 class="h2">${label} <em>${register ? 'Register' : 'Login'}</em></h2><br>
     <form id="f" class="grid">${register ? `<label>Full name<input name="name" required></label>
-      <label>NIC number<input name="nic" required></label>
+      ${role === 'student' ? '<label>NIC number<input name="nic" required></label>' : ''}
       <label>Phone number<input name="phone" type="tel" required></label>
-      <label>Address<textarea name="address" rows="2" required></textarea></label>` : ''}
+      ${role === 'student' ? '<label>Address<textarea name="address" rows="2" required></textarea></label>' : ''}` : ''}
       <label>Email<input name="email" type="email" required autocomplete="username"></label>
-      <label>Password<input name="pass" type="password" required minlength="6" autocomplete="${register ? 'new' : 'current'}-password"></label>
+      ${pwField('Password', `required minlength="6" autocomplete="${register ? 'new' : 'current'}-password"`)}
       <p class="err" id="err" role="alert">${esc(msg)}</p>
       <button class="btn">${register ? 'Register' : 'Log in'}</button></form><br>
     ${register ? '' : '<p><a href="#" id="forgot">Forgot password?</a></p>'}
-    ${role === 'student' ? `<p>${register ? 'Already registered? <a href="#" id="sw">Log in</a>' : 'New student? <a href="#" id="sw">Register online</a>'}</p>`
-                         : '<p>Teacher accounts are created by an existing teacher. <a href="student.html">Student LMS →</a></p>'}</div>`;
+    <p>${register ? 'Already registered? <a href="#" id="sw">Log in</a>' : `New ${label.toLowerCase()}? <a href="#" id="sw">Register online</a>`}</p>
+    ${role === 'teacher' && register ? '<p class="empty">A teacher must approve your account before you can log in.</p>' : ''}</div>`;
   const f = document.getElementById('f');
   const err = m => (document.getElementById('err').textContent = m);
   document.getElementById('sw')?.addEventListener('click', e => { e.preventDefault(); authForm(role, !register); });
@@ -174,10 +184,12 @@ function authForm(role, register, msg = '') {
       registering = true;
       const { user } = await fb.createUserWithEmailAndPassword(auth, email, v.pass);
       // shortcut: ID is time-based, not sequential; use a counter document if sequential IDs are required.
-      await fb.setDoc(userRef(user.uid), {
-        role: 'student', code: 'IHT' + String(Date.now()).slice(-6), name: v.name.trim(), nic: v.nic, phone: v.phone, address: v.address,
-        email, school: '', dob: '', registered: new Date().toISOString().slice(0, 10), courseIds: [], enrolled: {},
-      });
+      const profile = role === 'teacher'
+        ? { role: 'pendingTeacher', name: v.name.trim(), phone: v.phone, email, registered: new Date().toISOString().slice(0, 10), courseIds: [] }
+        : { role: 'student', code: 'IHT' + String(Date.now()).slice(-6), name: v.name.trim(), nic: v.nic, phone: v.phone, address: v.address,
+            email, school: '', dob: '', registered: new Date().toISOString().slice(0, 10), courseIds: [], enrolled: {} };
+      // A login without a profile cannot use the LMS, so remove it if the profile write fails.
+      await fb.setDoc(userRef(user.uid), profile).catch(async x => { await user.delete().catch(() => {}); throw x; });
       registering = false;
       await render();
     } catch (x) {
@@ -221,7 +233,7 @@ function student(me, d) {
         <label>Address *<textarea name="address" rows="3" required>${esc(me.address)}</textarea></label>
         <label>Phone Number *<input name="phone" type="tel" required value="${esc(me.phone)}"></label>
         <label>School / Workplace<input name="school" value="${esc(me.school)}"></label>
-        <label>New password (leave empty to keep)<input name="pass" type="password" minlength="6" autocomplete="new-password"></label>
+        ${pwField('New password (leave empty to keep)', 'minlength="6" autocomplete="new-password"')}
         <button class="btn">Save</button></form>`);
       document.getElementById('ef').onsubmit = ev => {
         ev.preventDefault();
@@ -271,10 +283,11 @@ function teacher(me, d) {
         <label>Course title<input name="title" required></label>
         <label>Batch number<input name="batch" required></label>
         <button class="btn">Create course</button></form></div>
+      ${d.pending.length ? `<div class="box"><h3>Teacher requests (${d.pending.length})</h3><table><tr><th>Name</th><th>Email</th><th>Phone</th><th>Registered</th><th></th></tr>${d.pending.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${esc(x.phone)}</td><td>${esc(x.registered)}</td><td><button class="btn blue sm" data-approve="${x.id}">Approve</button> <button class="btn light sm" data-reject="${x.id}">Reject</button></td></tr>`).join('')}</table></div>` : ''}
       <div class="box"><h3>Add a teacher</h3><form class="grid" id="tf">
         <label>Full name<input name="name" required></label>
         <label>Email<input name="email" type="email" required></label>
-        <label>Password<input name="pass" type="password" required minlength="6" autocomplete="new-password"></label>
+        ${pwField('Password', 'required minlength="6" autocomplete="new-password"')}
         <p class="err" id="terr" role="alert"></p><button class="btn blue">Add teacher</button></form></div>`;
   } else if (!s) {
     const studs = c.students.map(x => ({ ...d.students.find(s => s.id === x.id), at: x.at }));
@@ -293,8 +306,10 @@ function teacher(me, d) {
     + strip('Teacher', me.name, `<span><i class="fa-solid fa-envelope"></i> ${esc(me.email)}</span>`, '<button class="btn" data-act="newcourse"><i class="fa-solid fa-graduation-cap"></i> Add Course</button>') + body;
 
   app.onclick = e => {
-    const t = e.target.closest('[data-act],[data-sec],[data-tab],[data-open],[data-del]');
+    const t = e.target.closest('[data-act],[data-sec],[data-tab],[data-open],[data-del],[data-approve],[data-reject]');
     if (!t) return;
+    if (t.dataset.approve) act(() => fb.updateDoc(userRef(t.dataset.approve), { role: 'teacher' }));
+    if (t.dataset.reject && confirm('Reject this teacher request?')) act(() => fb.deleteDoc(userRef(t.dataset.reject)));
     const { act: a, sec, open } = t.dataset;
     if (open) go('c=' + open);
     if (sec) { tab = 0; go(`c=${c.id}&s=${sec}`); }
@@ -349,6 +364,11 @@ async function render() {
   try {
     if (page === 'index') return home(await all(fb.collection(db, 'courses')));
     const me = await getMe(auth.currentUser);
+    if (me?.role === 'pendingTeacher' && page === 'teacher') {
+      app.innerHTML = `<div class="box auth"><h2 class="h2">Waiting for <em>approval</em></h2><br><p>Thanks, ${esc(me.name)}. A teacher must approve your account before you can use the Teacher LMS. Try again later.</p><button class="btn light" id="out">Sign out</button></div>`;
+      document.getElementById('out').onclick = () => fb.signOut(auth);
+      return;
+    }
     if (!me || me.role !== page) {
       if (me) { flash = `This is not a ${page} account.`; return fb.signOut(auth); } // e.g. a student on the teacher page; signOut redraws
       authForm(page, false, flash);
